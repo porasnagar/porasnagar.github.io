@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="robots" content="noindex,nofollow">
+<!-- This rule makes the browser refuse every connection from this page, so nothing that is dropped here can leave the computer. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>LinkedIn helper</title><style>body{font:18px/1.55 Georgia,serif;max-width:44rem;margin:3rem auto;padding:0 1rem;background:#d9cda0;color:#1d120c}#drop{display:block;border:3px dashed #1d120c;padding:2.4rem 1rem;text-align:center;cursor:pointer}textarea{width:100%;height:18rem;font:13px monospace}button{font:inherit;padding:.5rem 1rem}</style></head><body>
+<h1>LinkedIn helper</h1>
+<p>On LinkedIn: Settings, Data privacy, Get a copy of your data. Drop the file you get here, as the .zip or as single .csv files. It is read inside this browser only. Only your headline, about, experience, education and skills are kept. Check the text below, then save it as <code>content/linkedin.json</code>. Never upload the download itself.</p>
+<label id="drop">Drop the file here, or click to choose it<br><input id="pick" type="file" accept=".zip,.csv" multiple></label>
+<p id="said" role="status"></p><textarea id="out" readonly aria-label="The new linkedin.json" hidden></textarea><p><button id="copy" hidden>Copy</button></p>
+<script>
+const WANT = ['Profile.csv', 'Positions.csv', 'Education.csv', 'Skills.csv'], $ = id => document.getElementById(id)
+function csv(text) { // quoted cells may hold commas and line breaks
+  const rows = [[]]; let cell = '', quoted = false
+  text = text.replace(/^\ufeff/, '')
+  for (let i = 0; i < text.length; i++) { const c = text[i]
+    if (quoted) { if (c === '"' && text[i + 1] === '"') { cell += c; i++ } else if (c === '"') quoted = false; else cell += c }
+    else if (c === '"') quoted = true
+    else if (c === ',') { rows.at(-1).push(cell); cell = '' }
+    else if (c === '\n') { rows.at(-1).push(cell.replace(/\r$/, '')); cell = ''; rows.push([]) }
+    else cell += c }
+  rows.at(-1).push(cell)
+  const [head, ...rest] = rows; return rest.filter(r => r.some(Boolean)).map(r => Object.fromEntries(head.map((h, i) => [h.trim(), (r[i] || '').trim()])))
+}
+async function unzip(file) { // only the four files are ever unpacked
+  const b = new Uint8Array(await file.arrayBuffer()), v = new DataView(b.buffer), out = {}
+  let e = b.length - 22; while (e >= 0 && v.getUint32(e, true) !== 0x06054b50) e--
+  if (e < 0) throw new Error('This is not a zip file.')
+  let p = v.getUint32(e + 16, true)
+  for (let n = v.getUint16(e + 10, true); n--;) {
+    const how = v.getUint16(p + 10, true), size = v.getUint32(p + 20, true), nl = v.getUint16(p + 28, true), skip = v.getUint16(p + 30, true) + v.getUint16(p + 32, true), at = v.getUint32(p + 42, true)
+    const name = new TextDecoder().decode(b.subarray(p + 46, p + 46 + nl)).split('/').pop()
+    if (WANT.includes(name)) { const s = at + 30 + v.getUint16(at + 26, true) + v.getUint16(at + 28, true), data = new Blob([b.subarray(s, s + size)]); out[name] = await new Response(how ? data.stream().pipeThrough(new DecompressionStream('deflate-raw')) : data).text() }
+    p += 46 + nl + skip
+  }
+  return out
+}
+async function take(files) {
+  try {
+    const got = {}
+    for (const f of files) if (/\.zip$/i.test(f.name)) Object.assign(got, await unzip(f)); else if (WANT.includes(f.name)) got[f.name] = await f.text()
+    if (!got['Profile.csv']) throw new Error('There is no Profile.csv in it. Nothing was made.')
+    const p = csv(got['Profile.csv'])[0] || {}, list = n => got[n] ? csv(got[n]) : []
+    const json = { headline: p.Headline || '', about: p.Summary || '', experience: list('Positions.csv').map(r => ({ title: r.Title, company: r['Company Name'], from: r['Started On'], to: r['Finished On'], text: r.Description })), education: list('Education.csv').map(r => ({ school: r['School Name'], degree: r['Degree Name'], from: r['Start Date'], to: r['End Date'] })), skills: list('Skills.csv').map(r => r.Name).filter(Boolean), refreshed: new Date().toISOString() }
+    let text = JSON.stringify(json, null, 1); const phone = /(?<!\d)(\+?91[\s-]?)?[6-9]\d{4}[\s-]?\d{5}(?!\d)/g, had = phone.test(text); text = text.replace(phone, '')
+    $('out').value = text; $('out').hidden = $('copy').hidden = false; $('said').textContent = had ? 'Done. A phone number was in the text, and I took it out.' : 'Done. Read it once before you save it.'
+  } catch (x) { $('said').textContent = x.message }
+}
+$('pick').onchange = e => take(e.target.files)
+$('drop').ondragover = e => e.preventDefault(); $('drop').ondrop = e => { e.preventDefault(); take(e.dataTransfer.files) }
+$('copy').onclick = () => { $('out').select(); document.execCommand('copy'); $('said').textContent = 'Copied.' }
+</script></body></html>
